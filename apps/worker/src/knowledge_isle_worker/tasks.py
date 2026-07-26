@@ -34,6 +34,11 @@ async def _process_document(document_id: str) -> str:
             return "failed"
         content = storage.get(document.object_key)
         document.extracted_text = extract_text(content, extension)
+        if not document.extracted_text or not document.extracted_text.strip():
+            document.status = "failed"
+            document.error_message = "Document contains no extractable text"
+            await session.commit()
+            return "failed"
         await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
         chunks = split_text(document.extracted_text)
         embeddings = await embed_texts([chunk.content for chunk in chunks])

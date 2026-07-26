@@ -123,7 +123,7 @@ def tasks_module(monkeypatch: pytest.MonkeyPatch) -> Generator[ModuleType, None,
         ),
         "knowledge_isle_api.services.documents": make_module(
             "knowledge_isle_api.services.documents",
-            ALLOWED_CONTENT_TYPES={"text/markdown": "md"},
+            ALLOWED_CONTENT_TYPES={"text/markdown": "md", "application/pdf": "pdf"},
             extract_text=unused_dependency,
         ),
         "knowledge_isle_api.services.embeddings": make_module(
@@ -238,6 +238,47 @@ def test_successful_processing_replaces_chunks_and_updates_document(
     assert document.extracted_text == "First chunk Second"
     assert document.status == "processed"
     assert document.error_message is None
+    assert session.commit_count == 1
+
+
+@pytest.mark.parametrize("extracted_text", ["", " \n\t "])
+def test_empty_extracted_text_marks_pdf_failed_without_chunks_or_embeddings(
+    extracted_text: str, tasks_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = SimpleNamespace(
+        id="document-empty-pdf",
+        object_key="documents/document-empty-pdf.pdf",
+        content_type="application/pdf",
+        extracted_text=None,
+        status="processing",
+        error_message="old error",
+    )
+    session = FakeSession(document=document)
+    split_calls: list[str] = []
+    embedding_calls: list[list[str]] = []
+
+    monkeypatch.setattr(tasks_module, "session_factory", lambda: session)
+    monkeypatch.setattr(tasks_module.storage, "get", lambda _object_key: b"pdf bytes")
+    monkeypatch.setattr(tasks_module, "extract_text", lambda _content, _extension: extracted_text)
+    monkeypatch.setattr(tasks_module, "split_text", lambda text: split_calls.append(text))
+
+    async def embed_texts(texts: list[str]) -> list[list[float]]:
+        embedding_calls.append(texts)
+        return []
+
+    monkeypatch.setattr(tasks_module, "embed_texts", embed_texts)
+
+    result = tasks_module.process_document(FakeTask(retries=0), document.id)
+
+    assert result == "failed"
+    assert document.extracted_text == extracted_text
+    assert document.status == "failed"
+    assert document.error_message == "Document contains no extractable text"
+    assert len(document.error_message) <= 1000
+    assert session.added == []
+    assert split_calls == []
+    assert embedding_calls == []
+    assert session.operations == ["scalar", "commit"]
     assert session.commit_count == 1
 
 
