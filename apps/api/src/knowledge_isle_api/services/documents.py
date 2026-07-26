@@ -15,6 +15,8 @@ ALLOWED_CONTENT_TYPES = {
     "text/x-markdown": "md",
     "application/pdf": "pdf",
 }
+MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
+MAX_PDF_PAGES = 300
 
 
 def extract_text(content: bytes, extension: str) -> str:

@@ -1,9 +1,14 @@
+from io import BytesIO
+
 from fastapi import APIRouter, HTTPException, UploadFile, status
+from pypdf import PdfReader
 
 from knowledge_isle_api.api.dependencies import CurrentUser, DatabaseSession
 from knowledge_isle_api.schemas.document import DocumentResponse
 from knowledge_isle_api.services.documents import (
     ALLOWED_CONTENT_TYPES,
+    MAX_FILE_SIZE_BYTES,
+    MAX_PDF_PAGES,
     create_document,
     list_documents,
 )
@@ -53,6 +58,19 @@ async def upload_document_route(
     if not content:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="File is empty"
+        )
+    if len(content) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="File exceeds maximum size of 20 MiB",
+        )
+    if (
+        content_type == "application/pdf"
+        and len(PdfReader(BytesIO(content)).pages) > MAX_PDF_PAGES
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="PDF exceeds maximum of 300 pages",
         )
     document = await create_document(
         session,
