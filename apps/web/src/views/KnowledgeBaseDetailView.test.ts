@@ -19,9 +19,9 @@ vi.mock('vue-router', () => ({
 
 const POLL_INTERVAL_MS = 2_000
 
-function createDocument(status: DocumentStatus): DocumentItem {
+function createDocument(status: DocumentStatus, id = 'document-id'): DocumentItem {
   return {
-    id: 'document-id',
+    id,
     knowledgeBaseId: 'knowledge-base-id',
     originalFilename: 'document.txt',
     contentType: 'text/plain',
@@ -42,6 +42,7 @@ function jsonResponse(body: unknown) {
 }
 
 function mountView() {
+  i18n.global.locale.value = 'en-US'
   const pinia = createPinia()
   setActivePinia(pinia)
   const knowledgeBases = useKnowledgeBasesStore()
@@ -71,6 +72,7 @@ describe('KnowledgeBaseDetailView document status polling', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    i18n.global.locale.value = 'zh-CN'
     vi.useRealTimers()
   })
 
@@ -165,5 +167,33 @@ describe('KnowledgeBaseDetailView document status polling', () => {
     expect(vi.getTimerCount()).toBe(0)
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders document statuses in Chinese after switching to zh-CN', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse([
+      createDocument('uploaded', 'uploaded-document'),
+      createDocument('processing', 'processing-document'),
+      createDocument('processed', 'processed-document'),
+      createDocument('failed', 'failed-document'),
+    ]))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+
+    await flushPromises()
+    i18n.global.locale.value = 'zh-CN'
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findAll('.document-status').map((status) => status.text())).toEqual([
+      '已上传',
+      '处理中',
+      '已就绪',
+      '失败',
+    ])
+    expect(wrapper.text()).not.toContain('Uploaded')
+    expect(wrapper.text()).not.toContain('Processing')
+    expect(wrapper.text()).not.toContain('Ready')
+    expect(wrapper.text()).not.toContain('Failed')
+
+    wrapper.unmount()
   })
 })

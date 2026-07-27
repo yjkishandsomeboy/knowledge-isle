@@ -87,10 +87,10 @@ export default {
     emptyTitle: '\u8fd9\u5ea7\u5c9b\u6b63\u5728\u7b49\u5f85\u7b2c\u4e00\u4efd\u6765\u6e90\u3002',
     emptyDescription: '\u4e0a\u4f20\u79c1\u6709\u6587\u6863\uff0c\u5f00\u59cb\u6784\u5efa\u53ef\u68c0\u7d22\u7684\u77e5\u8bc6\u8fb9\u754c\u3002',
     status: {
-      uploaded: 'Uploaded',
-      processing: 'Processing',
-      processed: 'Ready',
-      failed: 'Failed',
+      uploaded: '\u5df2\u4e0a\u4f20',
+      processing: '\u5904\u7406\u4e2d',
+      processed: '\u5df2\u5c31\u7eea',
+      failed: '\u5931\u8d25',
     },
   },
   chat: {
