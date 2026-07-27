@@ -49,8 +49,9 @@ def test_chat_retrieves_evidence_and_saves_citations(
 
     asyncio.run(seed_document())
 
-    async def fake_answer(_question, evidence) -> str:
+    async def fake_answer(_question, evidence, *, context=None) -> str:
         assert evidence
+        assert context
         return "The platform supports private documents [1]."
 
     monkeypatch.setattr(ai_provider, "generate_answer", fake_answer)
@@ -81,7 +82,8 @@ def test_stream_chat_returns_deltas_and_done_event(client: TestClient, monkeypat
     setup_admin(client)
     knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Stream"}).json()
 
-    async def fake_stream(_question, _evidence):
+    async def fake_stream(_question, _evidence, *, context=None):
+        assert context is not None
         yield "第一段"
         yield "第二段"
 

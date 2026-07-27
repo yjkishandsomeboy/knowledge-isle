@@ -16,6 +16,7 @@
 - 离线评估：`evals/retrieval.jsonl` 保存脱敏样例，脚本计算 Recall@K、Precision@5 和 MRR，不调用外部 AI。
 - 可观测性：API 统一记录 `X-Request-ID`、HTTP 总耗时、检索耗时和 AI 调用耗时，便于定位慢请求。
 - 本地自动开发：Planner Agent 用 Codex 只读审计仓库并生成结构化候选任务，Python 再进行风险分级、去重和每日限额；Dev Agent 在独立 Git worktree 中开发、测试并创建 PR，最终合并仍由人工确认。
+- 智能问答增强：可选 Embeddings 为文档切片生成向量；问答读取当前会话最近 6 条消息；检索结果经过关键词覆盖率、原始分数和去重重排。向量服务不可用时自动回退到关键词检索。
 
 ## 一次上传的链路
 

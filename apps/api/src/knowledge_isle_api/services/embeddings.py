@@ -1,6 +1,10 @@
+import logging
+
 import httpx
 
 from knowledge_isle_api.core.config import settings
+
+logger = logging.getLogger("knowledge_isle.embeddings")
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]] | None:
@@ -11,11 +15,15 @@ async def embed_texts(texts: list[str]) -> list[list[float]] | None:
         return None
     payload = {"model": settings.ai_embedding_model, "input": texts}
     headers = {"Authorization": f"Bearer {settings.ai_api_key}"}
-    async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
-        response = await client.post(
-            f"{settings.ai_base_url.rstrip('/')}/embeddings", json=payload, headers=headers
-        )
-        response.raise_for_status()
+    try:
+        async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
+            response = await client.post(
+                f"{settings.ai_base_url.rstrip('/')}/embeddings", json=payload, headers=headers
+            )
+            response.raise_for_status()
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning("embedding_request_failed fallback_to_lexical error=%s", error)
+        return None
     data = response.json().get("data", [])
     vectors = [item.get("embedding") for item in data if isinstance(item, dict)]
     if len(vectors) != len(texts) or not all(isinstance(vector, list) for vector in vectors):

@@ -3,6 +3,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from math import log1p
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,26 @@ class RetrievedEvidence:
 
 def _terms(question: str) -> set[str]:
     return {term.lower() for term in re.findall(r"[\w\u4e00-\u9fff]+", question) if len(term) > 1}
+
+
+def rerank_evidence(
+    items: list[RetrievedEvidence], question: str, *, limit: int = 6
+) -> list[RetrievedEvidence]:
+    """Blend retrieval score with query-term coverage and remove duplicate chunks."""
+    terms = _terms(question)
+    ranked: list[tuple[float, int, RetrievedEvidence]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(items):
+        key = item.chunk_id or item.document_id
+        if key in seen:
+            continue
+        seen.add(key)
+        haystack = f"{item.filename} {item.snippet}".lower()
+        coverage = sum(term in haystack for term in terms) / max(1, len(terms))
+        score = item.score + coverage * 2.0 + log1p(max(item.score, 0.0)) * 0.1
+        ranked.append((score, -index, item))
+    ranked.sort(reverse=True)
+    return [item for _, _, item in ranked[:limit]]
 
 
 async def retrieve_evidence(
@@ -58,7 +79,7 @@ async def retrieve_evidence(
         existing = merged.get(key)
         if existing is None or item.score > existing.score:
             merged[key] = item
-    evidence = sorted(merged.values(), key=lambda item: item.score, reverse=True)[:limit]
+    evidence = rerank_evidence(list(merged.values()), question, limit=limit)
     logger.info(
         "retrieval_complete knowledge_base_id=%s candidates=%d returned=%d duration_ms=%.2f",
         knowledge_base_id,
