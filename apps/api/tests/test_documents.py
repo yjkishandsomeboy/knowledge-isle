@@ -1,4 +1,7 @@
+from io import BytesIO
+
 from fastapi.testclient import TestClient
+from pypdf import PdfWriter
 from test_auth import setup_admin
 
 from knowledge_isle_api.services import documents as documents_service
@@ -38,3 +41,68 @@ def test_document_upload_rejects_unsupported_type(client: TestClient) -> None:
     )
 
     assert response.status_code == 415
+
+
+def test_document_upload_rejects_oversized_file(
+    client: TestClient, monkeypatch
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    storage_calls: list[tuple[object, ...]] = []
+    queue_calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        documents_service.storage, "put", lambda *args: storage_calls.append(args)
+    )
+    monkeypatch.setattr(
+        documents_service,
+        "queue_document_processing",
+        lambda *args: queue_calls.append(args),
+    )
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={
+            "file": (
+                "large.txt",
+                b"x" * (20 * 1024 * 1024 + 1),
+                "text/plain",
+            )
+        },
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "File exceeds maximum size of 20 MiB"
+    assert storage_calls == []
+    assert queue_calls == []
+
+
+def test_document_upload_rejects_pdf_over_page_limit(
+    client: TestClient, monkeypatch
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    pdf = BytesIO()
+    writer = PdfWriter()
+    for _ in range(301):
+        writer.add_blank_page(width=72, height=72)
+    writer.write(pdf)
+    storage_calls: list[tuple[object, ...]] = []
+    queue_calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        documents_service.storage, "put", lambda *args: storage_calls.append(args)
+    )
+    monkeypatch.setattr(
+        documents_service,
+        "queue_document_processing",
+        lambda *args: queue_calls.append(args),
+    )
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("too-many-pages.pdf", pdf.getvalue(), "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "PDF exceeds maximum of 300 pages"
+    assert storage_calls == []
+    assert queue_calls == []
