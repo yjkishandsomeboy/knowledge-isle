@@ -1,16 +1,21 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from knowledge_isle_api.models.document import Document
 from knowledge_isle_api.models.knowledge_base import KnowledgeBase
 
 
-async def list_knowledge_bases(session: AsyncSession, owner_id: str) -> list[KnowledgeBase]:
-    result = await session.scalars(
-        select(KnowledgeBase)
+async def list_knowledge_bases(
+    session: AsyncSession, owner_id: str
+) -> list[tuple[KnowledgeBase, int]]:
+    result = await session.execute(
+        select(KnowledgeBase, func.count(Document.id))
+        .outerjoin(Document, Document.knowledge_base_id == KnowledgeBase.id)
         .where(KnowledgeBase.owner_id == owner_id)
+        .group_by(KnowledgeBase.id)
         .order_by(KnowledgeBase.created_at.desc())
     )
-    return list(result)
+    return [(knowledge_base, document_count) for knowledge_base, document_count in result]
 
 
 async def get_knowledge_base(

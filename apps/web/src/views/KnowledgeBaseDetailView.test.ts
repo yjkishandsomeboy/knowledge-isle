@@ -52,6 +52,7 @@ function mountView() {
     name: 'Test knowledge base',
     description: null,
     defaultLocale: 'en-US',
+    documentCount: 0,
     createdAt: '2026-07-24T00:00:00Z',
     updatedAt: '2026-07-24T00:00:00Z',
   }]
