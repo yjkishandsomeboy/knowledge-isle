@@ -24,11 +24,33 @@ async def embed_texts(texts: list[str]) -> list[list[float]] | None:
     except (httpx.HTTPError, ValueError) as error:
         logger.warning("embedding_request_failed fallback_to_lexical error=%s", error)
         return None
-    data = response.json().get("data", [])
-    vectors = [item.get("embedding") for item in data if isinstance(item, dict)]
-    if len(vectors) != len(texts) or not all(isinstance(vector, list) for vector in vectors):
-        raise ValueError("Embedding provider returned an invalid vector batch")
-    return [vector for vector in vectors if isinstance(vector, list)]
+    try:
+        body = response.json()
+    except ValueError as error:
+        logger.warning("embedding_response_invalid fallback_to_lexical error=%s", error)
+        return None
+
+    reason: str | None = None
+    vectors: list[list[float]] = []
+    if not isinstance(body, dict):
+        reason = "response body is not an object"
+    else:
+        data = body.get("data")
+        if not isinstance(data, list):
+            reason = "response data is not an array"
+        elif len(data) != len(texts):
+            reason = "embedding vector count does not match input count"
+        else:
+            for item in data:
+                if not isinstance(item, dict) or not isinstance(item.get("embedding"), list):
+                    reason = "response contains a non-array embedding"
+                    break
+                vectors.append(item["embedding"])
+
+    if reason is not None:
+        logger.warning("embedding_response_invalid fallback_to_lexical reason=%s", reason)
+        return None
+    return vectors
 
 
 def embedding_is_configured() -> bool:
