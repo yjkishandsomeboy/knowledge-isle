@@ -1,5 +1,6 @@
 from io import BytesIO
 
+import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 from test_auth import setup_admin
@@ -74,6 +75,62 @@ def test_document_upload_rejects_oversized_file(
     assert response.json()["detail"] == "File exceeds maximum size of 20 MiB"
     assert storage_calls == []
     assert queue_calls == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"not a PDF",
+        b"%PDF-1.4\ntruncated",
+    ],
+)
+def test_document_upload_rejects_unreadable_pdf(
+    client: TestClient, monkeypatch, content: bytes
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    storage_calls: list[tuple[object, ...]] = []
+    queue_calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        documents_service.storage, "put", lambda *args: storage_calls.append(args)
+    )
+    monkeypatch.setattr(
+        documents_service,
+        "queue_document_processing",
+        lambda *args: queue_calls.append(args),
+    )
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("unreadable.pdf", content, "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "PDF file is unreadable"
+    assert storage_calls == []
+    assert queue_calls == []
+    assert client.get(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents"
+    ).json() == []
+
+
+def test_document_upload_accepts_valid_pdf(client: TestClient, monkeypatch) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    pdf = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.write(pdf)
+    monkeypatch.setattr(documents_service.storage, "put", lambda *_args: None)
+    monkeypatch.setattr(documents_service, "queue_document_processing", lambda *_args: None)
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("readable.pdf", pdf.getvalue(), "application/pdf")},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["originalFilename"] == "readable.pdf"
 
 
 def test_document_upload_rejects_pdf_over_page_limit(
