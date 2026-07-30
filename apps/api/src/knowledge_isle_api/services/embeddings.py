@@ -1,4 +1,5 @@
 import logging
+from typing import cast
 
 import httpx
 
@@ -24,11 +25,21 @@ async def embed_texts(texts: list[str]) -> list[list[float]] | None:
     except (httpx.HTTPError, ValueError) as error:
         logger.warning("embedding_request_failed fallback_to_lexical error=%s", error)
         return None
-    data = response.json().get("data", [])
-    vectors = [item.get("embedding") for item in data if isinstance(item, dict)]
+    try:
+        data = response.json()
+    except ValueError as error:
+        logger.warning("embedding_response_invalid fallback_to_lexical error=%s", error)
+        return None
+
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        logger.warning("embedding_response_invalid fallback_to_lexical reason=missing_data")
+        return None
+
+    vectors = [item.get("embedding") if isinstance(item, dict) else None for item in data["data"]]
     if len(vectors) != len(texts) or not all(isinstance(vector, list) for vector in vectors):
-        raise ValueError("Embedding provider returned an invalid vector batch")
-    return [vector for vector in vectors if isinstance(vector, list)]
+        logger.warning("embedding_response_invalid fallback_to_lexical reason=invalid_vector_batch")
+        return None
+    return [cast(list[float], vector) for vector in vectors]
 
 
 def embedding_is_configured() -> bool:
