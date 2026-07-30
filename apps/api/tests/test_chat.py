@@ -106,19 +106,22 @@ def test_chat_excludes_current_question_from_retrieval_and_ai_context(
 
     assert first_response.status_code == 200
     assert response.status_code == 200
+    assert ai_calls[0][1] == []
     previous_context = [
         ("user", previous_question),
         ("assistant", "The previous answer."),
     ]
+    assert retrieval_questions[0] == f"user: {previous_question}"
+    assert retrieval_questions[0].count(previous_question) == 1
     retrieval_lines = retrieval_questions[1].splitlines()
-    assert set(retrieval_lines[:-1]) == {
+    assert retrieval_lines[:-1] == [
         f"user: {previous_question}",
         "assistant: The previous answer.",
-    }
+    ]
     assert retrieval_lines[-1] == f"user: {current_question}"
     assert retrieval_questions[1].count(current_question) == 1
     assert ai_calls[1][0] == current_question
-    assert set(ai_calls[1][1]) == set(previous_context)
+    assert ai_calls[1][1] == previous_context
     assert all(content != current_question for _, content in ai_calls[1][1])
 
 
@@ -130,15 +133,61 @@ def test_chat_requires_authentication(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+def test_chat_limits_provider_context_to_six_messages_in_order(
+    client: TestClient, monkeypatch
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Context limit"}).json()
+    questions = [f"Question {index}" for index in range(1, 5)]
+    current_question = "Question 5"
+    contexts: list[list[tuple[str, str]]] = []
+
+    async def fake_retrieve(_session, *, knowledge_base_id, question, limit=6):
+        assert knowledge_base_id == knowledge_base["id"]
+        return []
+
+    async def fake_answer(question, _evidence, *, context=None) -> str:
+        contexts.append([(message.role, message.content) for message in context or []])
+        return f"Answer for {question}"
+
+    monkeypatch.setattr("knowledge_isle_api.services.chat.retrieve_evidence", fake_retrieve)
+    monkeypatch.setattr("knowledge_isle_api.services.chat.generate_answer", fake_answer)
+
+    conversation_id = None
+    for question in [*questions, current_question]:
+        response = client.post(
+            f"/api/v1/knowledge-bases/{knowledge_base['id']}/chat",
+            json={"question": question, "conversationId": conversation_id},
+        )
+        assert response.status_code == 200
+        conversation_id = response.json()["conversationId"]
+
+    assert contexts[-1] == [
+        ("user", "Question 2"),
+        ("assistant", "Answer for Question 2"),
+        ("user", "Question 3"),
+        ("assistant", "Answer for Question 3"),
+        ("user", "Question 4"),
+        ("assistant", "Answer for Question 4"),
+    ]
+
+
 def test_stream_chat_returns_deltas_and_done_event(client: TestClient, monkeypatch) -> None:
     setup_admin(client)
     knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Stream"}).json()
+    retrieval_questions: list[str] = []
+
+    async def fake_retrieve(_session, *, knowledge_base_id, question, limit=6):
+        assert knowledge_base_id == knowledge_base["id"]
+        retrieval_questions.append(question)
+        return []
 
     async def fake_stream(_question, _evidence, *, context=None):
-        assert context is not None
+        assert context == []
         yield "第一段"
         yield "第二段"
 
+    monkeypatch.setattr("knowledge_isle_api.services.chat.retrieve_evidence", fake_retrieve)
     monkeypatch.setattr("knowledge_isle_api.services.chat.stream_answer", fake_stream)
     response = client.post(
         f"/api/v1/knowledge-bases/{knowledge_base['id']}/chat/stream",
@@ -149,6 +198,8 @@ def test_stream_chat_returns_deltas_and_done_event(client: TestClient, monkeypat
     assert "event: delta" in response.text
     assert '"text": "第一段"' in response.text
     assert "event: done" in response.text
+    assert retrieval_questions == ["user: 流式测试"]
+    assert retrieval_questions[0].count("流式测试") == 1
 
 
 def test_stream_chat_excludes_current_question_from_retrieval_and_ai_context(
@@ -200,12 +251,12 @@ def test_stream_chat_excludes_current_question_from_retrieval_and_ai_context(
         ("assistant", "The previous stream answer."),
     ]
     retrieval_lines = retrieval_questions[0].splitlines()
-    assert set(retrieval_lines[:-1]) == {
+    assert retrieval_lines[:-1] == [
         f"user: {previous_question}",
         "assistant: The previous stream answer.",
-    }
+    ]
     assert retrieval_lines[-1] == f"user: {current_question}"
     assert retrieval_questions[0].count(current_question) == 1
     assert stream_calls[0][0] == current_question
-    assert set(stream_calls[0][1]) == set(previous_context)
+    assert stream_calls[0][1] == previous_context
     assert all(content != current_question for _, content in stream_calls[0][1])
