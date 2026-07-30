@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from math import log1p
 
-from sqlalchemy import select
+from sqlalchemy import Float, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from knowledge_isle_api.models.document import Document
@@ -24,6 +24,10 @@ class RetrievedEvidence:
     chunk_id: str | None = None
     start_offset: int | None = None
     end_offset: int | None = None
+
+
+def _cosine_distance(query_vector: list[float]):
+    return DocumentChunk.embedding.op("<=>", return_type=Float)(query_vector)
 
 
 def _terms(question: str) -> set[str]:
@@ -100,7 +104,7 @@ async def _semantic_search(
     if bind is None or bind.dialect.name != "postgresql":
         return []
     query_vector = vectors[0]
-    distance = DocumentChunk.embedding.op("<=>")(query_vector).label("distance")
+    distance = _cosine_distance(query_vector).label("distance")
     rows = await session.execute(
         select(Document, DocumentChunk, distance)
         .join(DocumentChunk, DocumentChunk.document_id == Document.id)

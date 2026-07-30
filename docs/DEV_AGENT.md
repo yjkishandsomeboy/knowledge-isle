@@ -93,11 +93,13 @@ powershell -ExecutionPolicy Bypass -File scripts/dev-agent/uninstall-task.ps1
 ```powershell
 $env:DEV_AGENT_PLANNER_INTERVAL_HOURS = "24"
 $env:DEV_AGENT_PLANNER_MAX_TASKS = "3"
+$env:DEV_AGENT_MAX_CONCURRENT_TASKS = "10"
 $env:DEV_AGENT_UV_PATH = "C:\Users\你的用户名\.local\bin\uv.exe"
 $env:DEV_AGENT_PNPM_PATH = "D:\Node_js\pnpm.CMD"
 ```
 
 `DEV_AGENT_PLANNER_MAX_TASKS` 在程序内硬限制为最多 3，避免配置错误造成大量 Issues。
+`DEV_AGENT_MAX_CONCURRENT_TASKS` 控制同时开发的 Issue 数量，程序内硬限制为最多 10。
 
 数据和日志保存在被 Git 忽略的 `data/dev-agent/`，开发 worktree 位于仓库同级的 `knowledge-isle-agent-worktrees/`。
 

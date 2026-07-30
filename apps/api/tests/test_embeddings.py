@@ -5,7 +5,11 @@ from knowledge_isle_api.core.config import settings
 from knowledge_isle_api.services.embeddings import embed_texts, embedding_is_configured
 
 
-def test_embeddings_are_disabled_without_explicit_configuration() -> None:
+def test_embeddings_are_disabled_without_explicit_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "ai_embeddings_enabled", False)
+
     assert embedding_is_configured() is False
 
 

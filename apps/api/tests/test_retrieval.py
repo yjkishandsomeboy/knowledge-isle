@@ -1,4 +1,10 @@
-from knowledge_isle_api.services.retrieval import RetrievedEvidence, rerank_evidence
+from sqlalchemy import Float
+
+from knowledge_isle_api.services.retrieval import (
+    RetrievedEvidence,
+    _cosine_distance,
+    rerank_evidence,
+)
 
 
 def evidence(filename: str, snippet: str, score: float, chunk_id: str) -> RetrievedEvidence:
@@ -15,3 +21,9 @@ def test_rerank_prefers_query_term_coverage_and_removes_duplicate_chunks() -> No
     ranked = rerank_evidence(items, "报销流程", limit=2)
 
     assert [item.chunk_id for item in ranked] == ["chunk-b", "chunk-a"]
+
+
+def test_cosine_distance_expression_returns_a_float() -> None:
+    distance = _cosine_distance([0.0])
+
+    assert isinstance(distance.type, Float)

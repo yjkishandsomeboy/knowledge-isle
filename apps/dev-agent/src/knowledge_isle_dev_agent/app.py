@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
 
 from knowledge_isle_dev_agent.config import AgentSettings
 from knowledge_isle_dev_agent.database import AgentDatabase
@@ -27,7 +26,7 @@ async def poller() -> None:
         try:
             planner_run_id = await planner.start()
             if planner_run_id is None:
-                await agent.poll_once()
+                await agent.poll_available()
             github_error = None
         except Exception as error:
             github_error = str(error)[-1000:]
@@ -50,10 +49,6 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Knowledge Isle Dev Agent", docs_url=None, lifespan=lifespan)
 
 
-class MergeConfirmation(BaseModel):
-    issue_number: int
-
-
 @app.get("/", response_class=HTMLResponse)
 async def dashboard() -> HTMLResponse:
     return HTMLResponse(DASHBOARD)
@@ -63,6 +58,8 @@ async def dashboard() -> HTMLResponse:
 async def status() -> dict[str, object]:
     return {
         "running": agent.lock.locked(),
+        "activeCount": agent.active_count,
+        "maxConcurrentTasks": settings.max_concurrent_tasks,
         "plannerRunning": planner.busy,
         "plannerIntervalHours": settings.planner_interval_hours,
         "lastPlannerRun": database.latest_planner_run(),
@@ -84,10 +81,10 @@ async def run_detail(run_id: int) -> dict[str, object]:
 
 
 @app.post("/api/poll")
-async def poll_now() -> dict[str, int | None]:
+async def poll_now() -> dict[str, list[int]]:
     if planner.busy:
-        return {"runId": None}
-    return {"runId": await agent.poll_once()}
+        return {"runIds": []}
+    return {"runIds": await agent.poll_available()}
 
 
 @app.post("/api/planner/run")
@@ -105,11 +102,19 @@ async def approve(run_id: int) -> dict[str, bool]:
 
 
 @app.post("/api/runs/{run_id}/merge")
-async def merge(run_id: int, payload: MergeConfirmation) -> dict[str, bool]:
+async def merge(run_id: int) -> dict[str, bool]:
     try:
-        await agent.confirm_merge(run_id, payload.issue_number)
+        await agent.confirm_merge(run_id)
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except RuntimeError as error:
+        message = str(error)
+        if any(
+            marker in message.casefold()
+            for marker in ("merge conflict", "not mergeable", "cannot be cleanly created")
+        ):
+            message = "PR 与 main 存在合并冲突，请先更新 PR 分支并解决冲突后再合并。"
+        raise HTTPException(status_code=409, detail=message) from error
     return {"ok": True}
 
 
@@ -134,13 +139,13 @@ DASHBOARD = r"""<!doctype html>
 <section class="panel planner"><div class="planner-copy"><div class="panel-title">Planner / project audit</div><div class="planner-stats"><span id="planner-state">尚未审计</span><span id="planner-next">每 24 小时</span></div><div class="candidates" id="planner-candidates"></div></div><button onclick="planNow()">立即规划下一步</button></section>
 <div class="grid"><section class="panel runs"><div class="panel-title">Execution ledger</div><div id="runs"><div class="empty">正在读取运行记录…</div></div></section><aside class="panel"><div class="panel-title">Run inspection</div><div class="detail" id="detail"><div class="empty">选择一条运行记录查看阶段与审核操作。</div></div></aside></div></main></div>
 <script>
-let current=null;async function api(path,opts={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opts});if(!r.ok){const b=await r.json();throw new Error(b.detail||r.statusText)}return r.json()}
+let current=null;async function api(path,opts={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opts});const text=await r.text();let b={};if(text){try{b=JSON.parse(text)}catch{b={detail:text}}}if(!r.ok)throw new Error(b.detail||r.statusText);return b}
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function refresh(){const s=await api('/api/status');const busy=s.running||s.plannerRunning;document.querySelector('#repo').textContent='REPO / '+s.repo;document.querySelector('#interval').textContent='POLL / '+Math.round(s.pollSeconds/60)+' MIN';document.querySelector('#lamp').className='dot '+(busy?'live':'');document.querySelector('#agent-state').textContent=s.githubError?'GITHUB ERROR':(s.plannerRunning?'PLANNING':(s.running?'EXECUTING':'IDLE'));document.querySelector('#planner-next').textContent='每 '+s.plannerIntervalHours+' 小时，最多 3 条';document.querySelector('#planner-state').textContent=s.plannerRunning?'正在只读审计项目':(s.lastPlannerRun?`上次：${s.lastPlannerRun.status} / 创建 ${s.lastPlannerRun.issues_created} 条`:'尚未审计');document.querySelector('#planner-candidates').innerHTML=s.plannerCandidates.slice(0,3).map(c=>`<a class="candidate" target="_blank" href="${esc(c.issue_url)}">#${c.issue_number} · ${esc(c.risk_level)} · ${c.auto_ready?'自动开发':'待批准'}</a>`).join('');document.querySelector('#runs').innerHTML=s.githubError?`<div class="empty">GitHub 连接异常：${esc(s.githubError)}</div>`:(s.runs.length?s.runs.map(r=>`<article class="run" onclick="selectRun(${r.id})"><b>#${r.issue_number}</b><div><strong>${esc(r.issue_title)}</strong><p>${esc(r.updated_at)}</p></div><span class="badge">${esc(r.status)}</span></article>`).join(''):'<div class="empty">暂无任务。Planner 会自动发现低风险任务，也可手动添加 agent-ready。</div>');if(current)await selectRun(current,false)}
-async function selectRun(id,set=true){if(set)current=id;const r=await api('/api/runs/'+id);const events=r.events.map(e=>`<div class="event"><b>${esc(e.message)}</b><time>${esc(e.created_at)}</time></div>`).join('');let actions='';if(r.status==='awaiting_review'){actions=`<div class="actions"><button onclick="approve(${id})">第一步：批准合并</button>${r.merge_approved?`<input id="issue-confirm" placeholder="输入 Issue 编号 #${r.issue_number}"><button class="danger" onclick="mergeRun(${id})">最终确认并合并</button>`:''}</div>`}document.querySelector('#detail').innerHTML=`<h2>#${r.issue_number} ${esc(r.issue_title)}</h2><p class="badge">${esc(r.status)}</p>${r.pr_url?`<p><a target="_blank" href="${esc(r.pr_url)}">打开 Pull Request ↗</a></p>`:''}${r.error?`<pre>${esc(r.error)}</pre>`:''}<hr>${events}${actions}`}
-async function pollNow(){try{const x=await api('/api/poll',{method:'POST'});alert(x.runId?'已领取任务 Run #'+x.runId:'没有新的 agent-ready Issue');await refresh()}catch(e){alert(e.message)}}
+async function refresh(){const s=await api('/api/status');const busy=s.running||s.plannerRunning;document.querySelector('#repo').textContent='REPO / '+s.repo;document.querySelector('#interval').textContent='POLL / '+Math.round(s.pollSeconds/60)+' MIN · ACTIVE / '+s.activeCount+' / '+s.maxConcurrentTasks;document.querySelector('#lamp').className='dot '+(busy?'live':'');document.querySelector('#agent-state').textContent=s.githubError?'GITHUB ERROR':(s.plannerRunning?'PLANNING':(s.running?'EXECUTING':'IDLE'));document.querySelector('#planner-next').textContent='每 '+s.plannerIntervalHours+' 小时，最多 3 条';document.querySelector('#planner-state').textContent=s.plannerRunning?'正在只读审计项目':(s.lastPlannerRun?`上次：${s.lastPlannerRun.status} / 创建 ${s.lastPlannerRun.issues_created} 条`:'尚未审计');document.querySelector('#planner-candidates').innerHTML=s.plannerCandidates.slice(0,3).map(c=>`<a class="candidate" target="_blank" href="${esc(c.issue_url)}">#${c.issue_number} · ${esc(c.risk_level)} · ${c.auto_ready?'自动开发':'待批准'}</a>`).join('');document.querySelector('#runs').innerHTML=s.githubError?`<div class="empty">GitHub 连接异常：${esc(s.githubError)}</div>`:(s.runs.length?s.runs.map(r=>`<article class="run" onclick="selectRun(${r.id})"><b>#${r.issue_number}</b><div><strong>${esc(r.issue_title)}</strong><p>${esc(r.updated_at)}</p></div><span class="badge">${esc(r.status)}</span></article>`).join(''):'<div class="empty">暂无任务。Planner 会自动发现低风险任务，也可手动添加 agent-ready。</div>');if(current)await selectRun(current,false)}
+async function selectRun(id,set=true){if(set)current=id;const r=await api('/api/runs/'+id);const events=r.events.map(e=>`<div class="event"><b>${esc(e.message)}</b><time>${esc(e.created_at)}</time></div>`).join('');let actions='';if(r.status==='awaiting_review'){actions=`<div class="actions"><button onclick="approve(${id})">第一步：批准合并</button>${r.merge_approved?`<button class="danger" onclick="mergeRun(${id})">最终确认并合并</button>`:''}</div>`}document.querySelector('#detail').innerHTML=`<h2>#${r.issue_number} ${esc(r.issue_title)}</h2><p class="badge">${esc(r.status)}</p>${r.pr_url?`<p><a target="_blank" href="${esc(r.pr_url)}">打开 Pull Request ↗</a></p>`:''}${r.error?`<pre>${esc(r.error)}</pre>`:''}<hr>${events}${actions}`}
+async function pollNow(){try{const x=await api('/api/poll',{method:'POST'});alert(x.runIds.length?'已领取 '+x.runIds.length+' 个任务：Run #'+x.runIds.join(', #'):'没有新的 agent-ready Issue 或并发槽位已满');await refresh()}catch(e){alert(e.message)}}
 async function planNow(){if(!confirm('Planner 将只读审计项目，并可能创建最多 3 个 GitHub Issues。低风险任务会自动进入开发队列。继续？'))return;try{const x=await api('/api/planner/run',{method:'POST'});alert(x.runId?'已启动 Planner Run #'+x.runId:'Agent 正忙，请稍后再试');await refresh()}catch(e){alert(e.message)}}
 async function approve(id){if(!confirm('确认你已经在 GitHub 审核代码差异与测试结果？'))return;await api(`/api/runs/${id}/approve`,{method:'POST'});await selectRun(id)}
-async function mergeRun(id){const n=Number(document.querySelector('#issue-confirm').value);if(!confirm('最终确认：这将合并 PR 并删除远程分支。继续？'))return;try{await api(`/api/runs/${id}/merge`,{method:'POST',body:JSON.stringify({issue_number:n})});await refresh()}catch(e){alert(e.message)}}
+async function mergeRun(id){if(!confirm('最终确认：这将合并 PR 并删除远程分支。继续？'))return;try{await api(`/api/runs/${id}/merge`,{method:'POST'});await refresh()}catch(e){alert(e.message)}}
 refresh();setInterval(refresh,5000)
 </script></body></html>"""

@@ -30,65 +30,95 @@ class DevelopmentAgent:
         self.database = database
         self.github = github
         self.lock = asyncio.Lock()
+        self.poll_lock = asyncio.Lock()
+        self.worktree_lock = asyncio.Lock()
+        self.semaphore = asyncio.Semaphore(settings.max_concurrent_tasks)
+        self.active_count = 0
 
     async def poll_once(self) -> int | None:
-        if self.lock.locked():
-            return None
-        issues = await asyncio.to_thread(self.github.ready_issues)
-        issue = next((item for item in issues if not self.database.issue_seen(item.number)), None)
-        if issue is None:
-            return None
-        run_id = self.database.create_run(issue.number, issue.title)
-        asyncio.create_task(self._execute(run_id, issue))
-        return run_id
+        run_ids = await self.poll_available(limit=1)
+        return run_ids[0] if run_ids else None
+
+    async def poll_available(self, *, limit: int | None = None) -> list[int]:
+        async with self.poll_lock:
+            available = self.settings.max_concurrent_tasks - self.active_count
+            if limit is not None:
+                available = min(available, limit)
+            if available <= 0 or (self.lock.locked() and self.active_count == 0):
+                return []
+            issues = await asyncio.to_thread(self.github.ready_issues)
+            selected = [
+                issue for issue in issues if not self.database.issue_seen(issue.number)
+            ][:available]
+            if not selected:
+                return []
+            if self.active_count == 0:
+                await self.lock.acquire()
+            run_ids: list[int] = []
+            for issue in selected:
+                run_id = self.database.create_run(issue.number, issue.title)
+                self.active_count += 1
+                run_ids.append(run_id)
+                asyncio.create_task(self._execute(run_id, issue))
+            return run_ids
 
     async def _execute(self, run_id: int, issue: GitHubIssue) -> None:
-        async with self.lock:
-            worktree = self.settings.worktree_dir / f"issue-{issue.number}"
-            branch = f"agent/issue-{issue.number}"
-            try:
-                self.database.update_run(run_id, status="running", branch=branch)
-                self.database.add_event(run_id, "开始处理 GitHub Issue", details={"url": issue.url})
-                await asyncio.to_thread(self.github.set_state, issue.number, "agent-running")
+        try:
+            async with self.semaphore:
+                await self._execute_issue(run_id, issue)
+        finally:
+            self.active_count -= 1
+            if self.active_count == 0 and self.lock.locked():
+                self.lock.release()
+
+    async def _execute_issue(self, run_id: int, issue: GitHubIssue) -> None:
+        worktree = self.settings.worktree_dir / f"issue-{issue.number}"
+        branch = f"agent/issue-{issue.number}"
+        try:
+            self.database.update_run(run_id, status="running", branch=branch)
+            self.database.add_event(run_id, "开始处理 GitHub Issue", details={"url": issue.url})
+            await asyncio.to_thread(self.github.set_state, issue.number, "agent-running")
+            async with self.worktree_lock:
                 await asyncio.to_thread(self._prepare_worktree, worktree, branch)
-                self.database.add_event(
-                    run_id, "独立 worktree 已创建", details={"path": str(worktree)}
-                )
-                await asyncio.to_thread(self._run_codex, run_id, issue, worktree)
-                self.database.update_run(run_id, status="testing")
-                await asyncio.to_thread(self._run_quality_gate, run_id, worktree)
-                await asyncio.to_thread(self._commit_and_push, run_id, issue, worktree, branch)
-                pr_number, pr_url = await asyncio.to_thread(
-                    self._create_pr, run_id, issue, worktree, branch
-                )
-                self.database.update_run(
-                    run_id,
-                    status="awaiting_review",
-                    quality_passed=1,
-                    pr_number=pr_number,
-                    pr_url=pr_url,
-                )
-                await asyncio.to_thread(self.github.set_state, issue.number, "agent-review")
+            self.database.add_event(
+                run_id, "独立 worktree 已创建", details={"path": str(worktree)}
+            )
+            await asyncio.to_thread(self._install_dependencies, worktree)
+            await asyncio.to_thread(self._run_codex, run_id, issue, worktree)
+            self.database.update_run(run_id, status="testing")
+            await asyncio.to_thread(self._run_quality_gate, run_id, worktree)
+            await asyncio.to_thread(self._commit_and_push, run_id, issue, worktree, branch)
+            pr_number, pr_url = await asyncio.to_thread(
+                self._create_pr, run_id, issue, worktree, branch
+            )
+            self.database.update_run(
+                run_id,
+                status="awaiting_review",
+                quality_passed=1,
+                pr_number=pr_number,
+                pr_url=pr_url,
+            )
+            await asyncio.to_thread(self.github.set_state, issue.number, "agent-review")
+            await asyncio.to_thread(
+                self.github.comment,
+                issue.number,
+                f"Dev Agent 已完成实现与质量门禁，等待人工审核：{pr_url}",
+            )
+            self.database.add_event(run_id, "PR 已创建，等待人工审核", details={"url": pr_url})
+        except Exception as error:
+            self.database.update_run(run_id, status="blocked", error=str(error)[-4000:])
+            self.database.add_event(
+                run_id, "执行失败", level="error", details={"error": str(error)}
+            )
+            try:
+                await asyncio.to_thread(self.github.set_state, issue.number, "agent-blocked")
                 await asyncio.to_thread(
                     self.github.comment,
                     issue.number,
-                    f"Dev Agent 已完成实现与质量门禁，等待人工审核：{pr_url}",
+                    "Dev Agent 执行失败，详情请查看本地管理页面。",
                 )
-                self.database.add_event(run_id, "PR 已创建，等待人工审核", details={"url": pr_url})
-            except Exception as error:
-                self.database.update_run(run_id, status="blocked", error=str(error)[-4000:])
-                self.database.add_event(
-                    run_id, "执行失败", level="error", details={"error": str(error)}
-                )
-                try:
-                    await asyncio.to_thread(self.github.set_state, issue.number, "agent-blocked")
-                    await asyncio.to_thread(
-                        self.github.comment,
-                        issue.number,
-                        "Dev Agent 执行失败，详情请查看本地管理页面。",
-                    )
-                except Exception:
-                    pass
+            except Exception:
+                pass
 
     def _prepare_worktree(self, path: Path, branch: str) -> None:
         run_command(["git", "fetch", "origin", "main"], cwd=self.settings.repo_root)
@@ -101,6 +131,8 @@ class DevelopmentAgent:
             ["git", "worktree", "add", "-B", branch, str(path), "origin/main"],
             cwd=self.settings.repo_root,
         )
+
+    def _install_dependencies(self, path: Path) -> None:
         run_command(
             [self.settings.uv_path, "sync", "--all-packages"], cwd=path, timeout=600
         )
@@ -191,13 +223,11 @@ class DevelopmentAgent:
         self.database.update_run(run_id, merge_approved=1)
         self.database.add_event(run_id, "人工初次批准合并")
 
-    async def confirm_merge(self, run_id: int, issue_number: int) -> None:
+    async def confirm_merge(self, run_id: int) -> None:
         run = self.database.get_run(run_id)
         if run is None or not run["merge_approved"] or not run["quality_passed"]:
             raise ValueError("必须先通过质量门禁并进行初次人工批准")
-        if issue_number != run["issue_number"]:
-            raise ValueError("Issue 编号不匹配")
         await asyncio.to_thread(self.github.merge_pr, int(run["pr_number"]))
-        await asyncio.to_thread(self.github.set_state, issue_number, "agent-done")
+        await asyncio.to_thread(self.github.set_state, int(run["issue_number"]), "agent-done")
         self.database.update_run(run_id, status="succeeded")
         self.database.add_event(run_id, "PR 已通过最终确认并合并")
