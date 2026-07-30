@@ -122,7 +122,7 @@ async function logout() {
             <p>{{ item.description || t('knowledgeBases.noDescription') }}</p>
             <footer>
               <span>{{ item.defaultLocale }}</span>
-              <span>0 {{ t('knowledgeBases.documents') }}</span>
+              <span>{{ item.documentCount }} {{ t('knowledgeBases.documents') }}</span>
             </footer>
           </article>
         </div>

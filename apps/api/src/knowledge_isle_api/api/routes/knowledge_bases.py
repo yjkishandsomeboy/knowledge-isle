@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException, status
 from knowledge_isle_api.api.dependencies import CurrentUser, DatabaseSession
 from knowledge_isle_api.schemas.knowledge_base import (
     KnowledgeBaseCreate,
+    KnowledgeBaseListResponse,
     KnowledgeBaseResponse,
     KnowledgeBaseUpdate,
 )
@@ -17,13 +18,19 @@ from knowledge_isle_api.services.knowledge_bases import (
 router = APIRouter(prefix="/knowledge-bases", tags=["knowledge bases"])
 
 
-@router.get("", response_model=list[KnowledgeBaseResponse])
+@router.get("", response_model=list[KnowledgeBaseListResponse])
 async def list_knowledge_bases_route(
     session: DatabaseSession,
     user: CurrentUser,
-) -> list[KnowledgeBaseResponse]:
+) -> list[KnowledgeBaseListResponse]:
     knowledge_bases = await list_knowledge_bases(session, user.id)
-    return [KnowledgeBaseResponse.model_validate(item) for item in knowledge_bases]
+    return [
+        KnowledgeBaseListResponse(
+            **KnowledgeBaseResponse.model_validate(knowledge_base).model_dump(),
+            document_count=document_count,
+        )
+        for knowledge_base, document_count in knowledge_bases
+    ]
 
 
 @router.post("", response_model=KnowledgeBaseResponse, status_code=status.HTTP_201_CREATED)

@@ -9,6 +9,7 @@ export interface KnowledgeBase {
   name: string
   description: string | null
   defaultLocale: KnowledgeBaseLocale
+  documentCount: number
   createdAt: string
   updatedAt: string
 }
@@ -36,10 +37,11 @@ export const useKnowledgeBasesStore = defineStore('knowledge-bases', {
       }
     },
     async create(input: CreateKnowledgeBaseInput) {
-      const item = await apiRequest<KnowledgeBase>('/knowledge-bases', {
+      const created = await apiRequest<Omit<KnowledgeBase, 'documentCount'>>('/knowledge-bases', {
         method: 'POST',
         body: JSON.stringify(input),
       })
+      const item: KnowledgeBase = { ...created, documentCount: 0 }
       this.items = [item, ...this.items]
       return item
     },

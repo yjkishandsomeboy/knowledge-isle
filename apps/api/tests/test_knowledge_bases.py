@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
 from test_auth import setup_admin
 
+from knowledge_isle_api.services import documents as documents_service
+
 
 def test_knowledge_bases_require_authentication(client: TestClient) -> None:
     response = client.get("/api/v1/knowledge-bases")
@@ -8,7 +10,7 @@ def test_knowledge_bases_require_authentication(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-def test_knowledge_base_crud(client: TestClient) -> None:
+def test_knowledge_base_crud(client: TestClient, monkeypatch) -> None:
     setup_admin(client)
 
     create_response = client.post(
@@ -24,9 +26,19 @@ def test_knowledge_base_crud(client: TestClient) -> None:
     assert knowledge_base["name"] == "Product Notes"
     assert knowledge_base["defaultLocale"] == "en-US"
 
+    monkeypatch.setattr(documents_service.storage, "put", lambda *_args: None)
+    monkeypatch.setattr(documents_service, "queue_document_processing", lambda *_args: None)
+    document_response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("readme.md", b"# Product notes", "text/markdown")},
+    )
+    assert document_response.status_code == 201
+
     list_response = client.get("/api/v1/knowledge-bases")
     assert list_response.status_code == 200
-    assert [item["id"] for item in list_response.json()] == [knowledge_base["id"]]
+    knowledge_base_list = list_response.json()
+    assert [item["id"] for item in knowledge_base_list] == [knowledge_base["id"]]
+    assert knowledge_base_list[0]["documentCount"] == 1
 
     update_response = client.patch(
         f"/api/v1/knowledge-bases/{knowledge_base['id']}",

@@ -45,3 +45,7 @@ class KnowledgeBaseResponse(ApiSchema):
     default_locale: Locale
     created_at: datetime
     updated_at: datetime
+
+
+class KnowledgeBaseListResponse(KnowledgeBaseResponse):
+    document_count: int = Field(ge=0)
