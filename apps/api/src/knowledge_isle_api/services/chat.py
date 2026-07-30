@@ -60,6 +60,7 @@ async def ask_question(
         content=question.strip(),
     )
     session.add(user_message)
+    await session.flush()
     evidence = await retrieve_evidence(
         session,
         knowledge_base_id=knowledge_base_id,
@@ -116,11 +117,11 @@ async def prepare_question(
     history = await _recent_context(session, conversation.id)
     user_message = Message(conversation_id=conversation.id, role="user", content=question.strip())
     session.add(user_message)
+    await session.flush()
     search_question = _search_question(question, history)
     evidence = await retrieve_evidence(
         session, knowledge_base_id=knowledge_base_id, question=search_question
     )
-    await session.flush()
     return conversation, user_message, evidence, history
 
 
