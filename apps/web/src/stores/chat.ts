@@ -22,15 +22,23 @@ export interface ChatAnswer {
 
 export const useChatStore = defineStore('chat', {
   state: () => ({
+    knowledgeBaseId: null as string | null,
     conversationId: null as string | null,
     answer: null as ChatAnswer | null,
     asking: false,
   }),
   actions: {
+    setKnowledgeBase(knowledgeBaseId: string) {
+      if (this.knowledgeBaseId === knowledgeBaseId) return
+      this.knowledgeBaseId = knowledgeBaseId
+      this.conversationId = null
+      this.answer = null
+    },
     async ask(knowledgeBaseId: string, question: string) {
+      this.setKnowledgeBase(knowledgeBaseId)
       this.asking = true
       try {
-        this.answer = await apiRequest<ChatAnswer>(
+        const answer = await apiRequest<ChatAnswer>(
           `/knowledge-bases/${knowledgeBaseId}/chat`,
           {
             method: 'POST',
@@ -40,13 +48,17 @@ export const useChatStore = defineStore('chat', {
             }),
           },
         )
-        this.conversationId = this.answer.conversationId
-        return this.answer
+        if (this.knowledgeBaseId === knowledgeBaseId) {
+          this.answer = answer
+          this.conversationId = answer.conversationId
+        }
+        return answer
       } finally {
         this.asking = false
       }
     },
     async askStream(knowledgeBaseId: string, question: string) {
+      this.setKnowledgeBase(knowledgeBaseId)
       this.asking = true
       this.answer = {
         conversationId: this.conversationId ?? '',
@@ -55,6 +67,7 @@ export const useChatStore = defineStore('chat', {
         citations: [],
         createdAt: new Date().toISOString(),
       }
+      const answer = this.answer
       try {
         const response = await fetch(`/api/v1/knowledge-bases/${knowledgeBaseId}/chat/stream`, {
           method: 'POST',
@@ -75,15 +88,17 @@ export const useChatStore = defineStore('chat', {
             const dataLine = event.split('\n').find((line) => line.startsWith('data:'))
             if (!dataLine) continue
             const payload = JSON.parse(dataLine.slice(5).trim()) as { text?: string; conversationId?: string; messageId?: string; citations?: ChatCitation[] }
-            if (payload.text) this.answer.answer += payload.text
-            if (payload.conversationId) this.conversationId = payload.conversationId
-            if (payload.conversationId) this.answer.conversationId = payload.conversationId
-            if (payload.messageId) this.answer.messageId = payload.messageId
-            if (payload.citations) this.answer.citations = payload.citations
+            if (payload.text) answer.answer += payload.text
+            if (payload.conversationId) answer.conversationId = payload.conversationId
+            if (payload.messageId) answer.messageId = payload.messageId
+            if (payload.citations) answer.citations = payload.citations
+            if (payload.conversationId && this.knowledgeBaseId === knowledgeBaseId) {
+              this.conversationId = payload.conversationId
+            }
           }
           if (done) break
         }
-        return this.answer
+        return answer
       } finally {
         this.asking = false
       }
