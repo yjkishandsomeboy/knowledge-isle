@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { i18n } from '@/i18n'
+import { useChatStore } from '@/stores/chat'
 import type { DocumentItem, DocumentStatus } from '@/stores/documents'
 import { useKnowledgeBasesStore } from '@/stores/knowledgeBases'
 
@@ -10,12 +11,17 @@ import KnowledgeBaseDetailView from './KnowledgeBaseDetailView.vue'
 
 const routerMocks = vi.hoisted(() => ({
   push: vi.fn(),
+  route: null as unknown as { params: { knowledgeBaseId: string } },
 }))
 
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { knowledgeBaseId: 'knowledge-base-id' } }),
-  useRouter: () => ({ push: routerMocks.push }),
-}))
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue')
+  routerMocks.route = reactive({ params: { knowledgeBaseId: 'knowledge-base-id' } })
+  return {
+    useRoute: () => routerMocks.route,
+    useRouter: () => ({ push: routerMocks.push }),
+  }
+})
 
 const POLL_INTERVAL_MS = 2_000
 
@@ -69,6 +75,7 @@ describe('KnowledgeBaseDetailView document status polling', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     routerMocks.push.mockReset()
+    routerMocks.route.params.knowledgeBaseId = 'knowledge-base-id'
   })
 
   afterEach(() => {
@@ -194,6 +201,32 @@ describe('KnowledgeBaseDetailView document status polling', () => {
     expect(wrapper.text()).not.toContain('Processing')
     expect(wrapper.text()).not.toContain('Ready')
     expect(wrapper.text()).not.toContain('Failed')
+
+    wrapper.unmount()
+  })
+
+  it('clears the previous answer when navigating to another knowledge base', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse([])))
+    const wrapper = mountView()
+    const chat = useChatStore()
+    chat.conversationId = 'conversation-id'
+    chat.answer = {
+      conversationId: 'conversation-id',
+      messageId: 'message-id',
+      answer: 'Previous answer',
+      citations: [],
+      createdAt: '2026-07-24T00:00:00Z',
+    }
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain('Previous answer')
+
+    routerMocks.route.params.knowledgeBaseId = 'another-knowledge-base'
+    await wrapper.vm.$nextTick()
+
+    expect(chat.knowledgeBaseId).toBe('another-knowledge-base')
+    expect(chat.conversationId).toBeNull()
+    expect(wrapper.text()).not.toContain('Previous answer')
 
     wrapper.unmount()
   })

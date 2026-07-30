@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -28,6 +28,10 @@ let mounted = true
 
 const knowledgeBaseId = computed(() => String(route.params.knowledgeBaseId))
 const knowledgeBase = computed(() => knowledgeBases.items.find((item) => item.id === knowledgeBaseId.value))
+
+watch(knowledgeBaseId, (currentKnowledgeBaseId) => {
+  chat.setKnowledgeBase(currentKnowledgeBaseId)
+}, { immediate: true })
 
 function stopDocumentRefresh() {
   if (documentRefreshTimer === null) return

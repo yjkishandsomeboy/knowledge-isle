@@ -83,6 +83,37 @@ describe('chat store', () => {
     expect(chat.asking).toBe(false)
   })
 
+  it('starts a new conversation when asking in another knowledge base', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(streamingResponse([
+        'event: delta\ndata: {"text":"First answer"}\n\n',
+        'event: done\ndata: {"conversationId":"first-conversation","messageId":"first-message"}\n\n',
+      ]))
+      .mockResolvedValueOnce(streamingResponse([
+        'event: delta\ndata: {"text":"Second answer"}\n\n',
+        'event: done\ndata: {"conversationId":"second-conversation","messageId":"second-message"}\n\n',
+      ]))
+    vi.stubGlobal('fetch', fetchMock)
+    const chat = useChatStore()
+
+    await chat.askStream('first-knowledge-base', 'First question')
+    chat.setKnowledgeBase('second-knowledge-base')
+
+    expect(chat.answer).toBeNull()
+    expect(chat.conversationId).toBeNull()
+
+    await chat.askStream('second-knowledge-base', 'Second question')
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/knowledge-bases/second-knowledge-base/chat/stream',
+      expect.objectContaining({
+        body: JSON.stringify({ question: 'Second question', conversationId: null }),
+      }),
+    )
+    expect(chat.answer?.answer).toBe('Second answer')
+  })
+
   it.each([
     ['rejects a non-2xx response', Promise.resolve(new Response(null, { status: 503 }))],
     ['rejects a response without a body', Promise.resolve(new Response(null, { status: 200 }))],
