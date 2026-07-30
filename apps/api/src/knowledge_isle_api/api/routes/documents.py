@@ -2,7 +2,6 @@ from io import BytesIO
 
 from fastapi import APIRouter, HTTPException, UploadFile, status
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from knowledge_isle_api.api.dependencies import CurrentUser, DatabaseSession
 from knowledge_isle_api.schemas.document import DocumentResponse
@@ -68,10 +67,10 @@ async def upload_document_route(
     if content_type == "application/pdf":
         try:
             page_count = len(PdfReader(BytesIO(content)).pages)
-        except PdfReadError as error:
+        except Exception as error:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="PDF file is unreadable",
+                detail="PDF content could not be parsed",
             ) from error
         if page_count > MAX_PDF_PAGES:
             raise HTTPException(
