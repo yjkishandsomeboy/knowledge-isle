@@ -53,13 +53,13 @@ async def ask_question(
         session.add(conversation)
         await session.flush()
 
+    context = await _recent_context(session, conversation.id)
     user_message = Message(
         conversation_id=conversation.id,
         role="user",
         content=question.strip(),
     )
     session.add(user_message)
-    context = await _recent_context(session, conversation.id)
     evidence = await retrieve_evidence(
         session,
         knowledge_base_id=knowledge_base_id,
@@ -97,7 +97,7 @@ async def prepare_question(
     owner_id: str,
     question: str,
     conversation_id: str | None,
-) -> tuple[Conversation, Message, list[RetrievedEvidence]]:
+) -> tuple[Conversation, Message, list[RetrievedEvidence], list[Message]]:
     conversation = None
     if conversation_id is not None:
         conversation = await session.scalar(
@@ -113,15 +113,15 @@ async def prepare_question(
         )
         session.add(conversation)
         await session.flush()
+    history = await _recent_context(session, conversation.id)
     user_message = Message(conversation_id=conversation.id, role="user", content=question.strip())
     session.add(user_message)
-    history = await _recent_context(session, conversation.id)
     search_question = _search_question(question, history)
     evidence = await retrieve_evidence(
         session, knowledge_base_id=knowledge_base_id, question=search_question
     )
     await session.flush()
-    return conversation, user_message, evidence
+    return conversation, user_message, evidence, history
 
 
 async def stream_question(
@@ -132,7 +132,7 @@ async def stream_question(
     question: str,
     conversation_id: str | None,
 ) -> AsyncIterator[tuple[str, object]]:
-    conversation, _, evidence = await prepare_question(
+    conversation, _, evidence, context = await prepare_question(
         session,
         knowledge_base_id=knowledge_base_id,
         owner_id=owner_id,
@@ -140,7 +140,6 @@ async def stream_question(
         conversation_id=conversation_id,
     )
     parts: list[str] = []
-    context = await _recent_context(session, conversation.id)
     async for delta in stream_answer(question, evidence, context=context):
         parts.append(delta)
         yield "delta", delta
