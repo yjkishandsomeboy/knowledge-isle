@@ -4,6 +4,7 @@ Knowledge Isle 是一个私有、支持中英文界面的 AI 知识库平台。�
 
 项目当前处于基础功能开发阶段，冻结版 MVP 范围见 [`docs/MVP.md`](docs/MVP.md)。
 已实现功能、技术栈、请求链路和推荐学习顺序见 [`docs/LEARNING.md`](docs/LEARNING.md)。
+生产级 RAG 的分阶段指标和验收路线见 [`docs/PRODUCTION_RAG.md`](docs/PRODUCTION_RAG.md)。
 
 ## 技术栈
 

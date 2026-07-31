@@ -63,6 +63,8 @@ RAG（检索增强生成）把“找资料”和“写答案”分开：
 当前还没有把以下内容当作已完成：真实业务评测集、Tracing/指标监控、检索分数阈值调优。
 语义召回已经使用 PostgreSQL pgvector `<=>` 查询和 HNSW 索引；Embedding 需在 `.env` 中显式开启。
 
+生产级 RAG 的指标定义、RRF 融合原理和分阶段验收标准见 `docs/PRODUCTION_RAG.md`。当前评估数据只有少量脱敏样例，只用于验证评估程序，不代表生产质量。
+
 ## 验证命令
 
 ```powershell

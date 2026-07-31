@@ -2,8 +2,8 @@ import asyncio
 import logging
 import re
 import time
-from dataclasses import dataclass
-from math import log1p
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from sqlalchemy import Float, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,24 +34,37 @@ def _terms(question: str) -> set[str]:
     return {term.lower() for term in re.findall(r"[\w\u4e00-\u9fff]+", question) if len(term) > 1}
 
 
-def rerank_evidence(
-    items: list[RetrievedEvidence], question: str, *, limit: int = 6
+def reciprocal_rank_fusion(
+    rankings: Sequence[Sequence[RetrievedEvidence]],
+    *,
+    limit: int = 6,
+    rank_constant: int = 60,
 ) -> list[RetrievedEvidence]:
-    """Blend retrieval score with query-term coverage and remove duplicate chunks."""
-    terms = _terms(question)
-    ranked: list[tuple[float, int, RetrievedEvidence]] = []
-    seen: set[str] = set()
-    for index, item in enumerate(items):
-        key = item.chunk_id or item.document_id
-        if key in seen:
-            continue
-        seen.add(key)
-        haystack = f"{item.filename} {item.snippet}".lower()
-        coverage = sum(term in haystack for term in terms) / max(1, len(terms))
-        score = item.score + coverage * 2.0 + log1p(max(item.score, 0.0)) * 0.1
-        ranked.append((score, -index, item))
-    ranked.sort(reverse=True)
-    return [item for _, _, item in ranked[:limit]]
+    """Fuse channels by rank so unrelated score scales never mix directly."""
+    if limit <= 0:
+        return []
+    if rank_constant <= 0:
+        raise ValueError("rank_constant must be positive")
+
+    scores: dict[str, float] = {}
+    representatives: dict[str, RetrievedEvidence] = {}
+    first_seen: dict[str, int] = {}
+    sequence = 0
+    for ranking in rankings:
+        seen_in_channel: set[str] = set()
+        for rank, item in enumerate(ranking, 1):
+            key = item.chunk_id or item.document_id
+            if key in seen_in_channel:
+                continue
+            seen_in_channel.add(key)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (rank_constant + rank)
+            if key not in representatives:
+                representatives[key] = item
+                first_seen[key] = sequence
+                sequence += 1
+
+    keys = sorted(scores, key=lambda key: (-scores[key], first_seen[key]))[:limit]
+    return [replace(representatives[key], score=scores[key]) for key in keys]
 
 
 async def retrieve_evidence(
@@ -77,17 +90,15 @@ async def retrieve_evidence(
         asyncio.to_thread(_filename_search, documents, question),
         _semantic_search(session, knowledge_base_id, question),
     )
-    merged: dict[str, RetrievedEvidence] = {}
-    for item in [*lexical, *filename, *semantic]:
-        key = item.chunk_id or item.document_id
-        existing = merged.get(key)
-        if existing is None or item.score > existing.score:
-            merged[key] = item
-    evidence = rerank_evidence(list(merged.values()), question, limit=limit)
+    evidence = reciprocal_rank_fusion([lexical, filename, semantic], limit=limit)
     logger.info(
-        "retrieval_complete knowledge_base_id=%s candidates=%d returned=%d duration_ms=%.2f",
+        "retrieval_complete knowledge_base_id=%s rows=%d lexical=%d filename=%d "
+        "semantic=%d returned=%d fusion=rrf duration_ms=%.2f",
         knowledge_base_id,
         len(documents),
+        len(lexical),
+        len(filename),
+        len(semantic),
         len(evidence),
         (time.perf_counter() - started) * 1000,
     )
@@ -152,7 +163,7 @@ def _lexical_search(
                 (chunk.start_offset + start + len(snippet)) if chunk else None,
             )
         )
-    return results
+    return sorted(results, key=lambda item: item.score, reverse=True)
 
 
 def _filename_search(
@@ -175,4 +186,4 @@ def _filename_search(
                     chunk.end_offset if chunk else None,
                 )
             )
-    return results
+    return sorted(results, key=lambda item: item.score, reverse=True)
