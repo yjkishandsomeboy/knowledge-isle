@@ -1,10 +1,16 @@
+import asyncio
+import json
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from test_auth import setup_admin
 
+from knowledge_isle_api.models.citation import Citation
 from knowledge_isle_api.models.document import Document
 from knowledge_isle_api.models.document_chunk import DocumentChunk
+from knowledge_isle_api.models.message import Message
 from knowledge_isle_api.services import ai_provider
+from knowledge_isle_api.services.retrieval import RetrievedEvidence
 
 
 def test_chat_retrieves_evidence_and_saves_citations(
@@ -44,8 +50,6 @@ def test_chat_retrieves_evidence_and_saves_citations(
             )
             await session.commit()
             assert await session.scalar(select(Document.id)) is not None
-
-    import asyncio
 
     asyncio.run(seed_document())
 
@@ -200,6 +204,133 @@ def test_stream_chat_returns_deltas_and_done_event(client: TestClient, monkeypat
     assert "event: done" in response.text
     assert retrieval_questions == ["user: 流式测试"]
     assert retrieval_questions[0].count("流式测试") == 1
+
+    done = json.loads(response.text.partition("event: done\ndata: ")[2].partition("\n\n")[0])
+    assert done["citations"] == []
+
+    async def assert_persisted() -> None:
+        from knowledge_isle_api.db.session import get_db_session
+        from knowledge_isle_api.main import app
+
+        override = app.dependency_overrides[get_db_session]
+        async for session in override():
+            message = await session.scalar(select(Message).where(Message.id == done["messageId"]))
+            assert message is not None
+            assert message.conversation_id == done["conversationId"]
+            assert message.role == "assistant"
+            assert message.content == "第一段第二段"
+            citations = list(
+                await session.scalars(select(Citation).where(Citation.message_id == message.id))
+            )
+            assert citations == []
+
+    asyncio.run(assert_persisted())
+
+
+def test_stream_chat_persists_citation_metadata(client: TestClient, monkeypatch) -> None:
+    setup_admin(client)
+    knowledge_base = client.post(
+        "/api/v1/knowledge-bases", json={"name": "Stream citations"}
+    ).json()
+
+    async def seed_document() -> tuple[str, str]:
+        from knowledge_isle_api.db.session import get_db_session
+        from knowledge_isle_api.main import app
+
+        override = app.dependency_overrides[get_db_session]
+        async for session in override():
+            document = Document(
+                knowledge_base_id=knowledge_base["id"],
+                original_filename="stream-handbook.md",
+                object_key="test/stream-handbook.md",
+                content_type="text/markdown",
+                size_bytes=80,
+                status="processed",
+                extracted_text="Streaming answers retain traceable citations.",
+            )
+            session.add(document)
+            await session.flush()
+            chunk = DocumentChunk(
+                document_id=document.id,
+                chunk_index=0,
+                content="Streaming answers retain traceable citations.",
+                start_offset=4,
+                end_offset=49,
+                char_count=45,
+            )
+            session.add(chunk)
+            await session.commit()
+            return document.id, chunk.id
+        raise AssertionError("Database session override did not yield a session")
+
+    document_id, chunk_id = asyncio.run(seed_document())
+    evidence = RetrievedEvidence(
+        document_id=document_id,
+        filename="stream-handbook.md",
+        snippet="Streaming answers retain traceable citations.",
+        score=3.0,
+        chunk_id=chunk_id,
+        start_offset=4,
+        end_offset=49,
+    )
+
+    async def fake_retrieve(_session, *, knowledge_base_id, question, limit=6):
+        assert knowledge_base_id == knowledge_base["id"]
+        assert question == "user: How are streaming citations retained?"
+        return [evidence]
+
+    async def fake_stream(_question, retrieved_evidence, *, context=None):
+        assert retrieved_evidence == [evidence]
+        assert context == []
+        yield "Streaming citations "
+        yield "are persisted [1]."
+
+    monkeypatch.setattr("knowledge_isle_api.services.chat.retrieve_evidence", fake_retrieve)
+    monkeypatch.setattr("knowledge_isle_api.services.chat.stream_answer", fake_stream)
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/chat/stream",
+        json={"question": "How are streaming citations retained?"},
+    )
+
+    assert response.status_code == 200
+    done = json.loads(response.text.partition("event: done\ndata: ")[2].partition("\n\n")[0])
+    assert done["citations"] == [
+        {
+            "documentId": document_id,
+            "filename": evidence.filename,
+            "snippet": evidence.snippet,
+            "rank": 1,
+            "chunkId": chunk_id,
+            "startOffset": evidence.start_offset,
+            "endOffset": evidence.end_offset,
+        }
+    ]
+
+    async def assert_persisted() -> None:
+        from knowledge_isle_api.db.session import get_db_session
+        from knowledge_isle_api.main import app
+
+        override = app.dependency_overrides[get_db_session]
+        async for session in override():
+            message = await session.scalar(select(Message).where(Message.id == done["messageId"]))
+            assert message is not None
+            assert message.conversation_id == done["conversationId"]
+            assert message.role == "assistant"
+            assert message.content == "Streaming citations are persisted [1]."
+            citations = list(
+                await session.scalars(select(Citation).where(Citation.message_id == message.id))
+            )
+            assert len(citations) == 1
+            citation = citations[0]
+            response_citation = done["citations"][0]
+            assert citation.document_id == response_citation["documentId"]
+            assert citation.chunk_id == response_citation["chunkId"]
+            assert citation.snippet == response_citation["snippet"]
+            assert citation.rank == response_citation["rank"]
+            assert citation.start_offset == response_citation["startOffset"]
+            assert citation.end_offset == response_citation["endOffset"]
+
+    asyncio.run(assert_persisted())
 
 
 def test_stream_chat_excludes_current_question_from_retrieval_and_ai_context(
