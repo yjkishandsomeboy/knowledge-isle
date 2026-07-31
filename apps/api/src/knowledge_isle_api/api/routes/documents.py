@@ -77,6 +77,14 @@ async def upload_document_route(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="PDF exceeds maximum of 300 pages",
             )
+    else:
+        try:
+            content.decode("utf-8-sig")
+        except UnicodeDecodeError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Text content must be valid UTF-8",
+            ) from error
     document = await create_document(
         session,
         knowledge_base_id=knowledge_base_id,
