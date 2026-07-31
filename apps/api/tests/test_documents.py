@@ -44,6 +44,48 @@ def test_document_upload_rejects_unsupported_type(client: TestClient) -> None:
     assert response.status_code == 415
 
 
+def test_document_upload_rejects_invalid_utf8_text(client: TestClient, monkeypatch) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    storage_calls: list[tuple[object, ...]] = []
+    queue_calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(documents_service.storage, "put", lambda *args: storage_calls.append(args))
+    monkeypatch.setattr(
+        documents_service,
+        "queue_document_processing",
+        lambda *args: queue_calls.append(args),
+    )
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("invalid.txt", b"valid prefix\xff", "text/plain")},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Text content must be valid UTF-8"
+    assert storage_calls == []
+    assert queue_calls == []
+
+    list_response = client.get(f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents")
+    assert list_response.status_code == 200
+    assert list_response.json() == []
+
+
+def test_document_upload_accepts_valid_utf8_text(client: TestClient, monkeypatch) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    monkeypatch.setattr(documents_service.storage, "put", lambda *_args: None)
+    monkeypatch.setattr(documents_service, "queue_document_processing", lambda *_args: None)
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("notes.txt", "caf\u00e9".encode("utf-8"), "text/plain")},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["originalFilename"] == "notes.txt"
+
+
 @pytest.mark.parametrize("content", [b"not a PDF", b"%PDF-1.4\ntruncated"])
 def test_document_upload_rejects_unparseable_pdf(
     client: TestClient, monkeypatch, content: bytes
