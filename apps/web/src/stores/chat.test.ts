@@ -126,6 +126,7 @@ describe('chat store', () => {
     const chat = useChatStore()
 
     await expect(chat.askStream('knowledge-base-id', 'What is it?')).rejects.toThrow()
+    expect(chat.answer).toBeNull()
     expect(chat.asking).toBe(false)
   })
 })
