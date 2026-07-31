@@ -47,6 +47,17 @@ function jsonResponse(body: unknown) {
   })
 }
 
+function streamingResponse(chunks: string[], status = 200): Response {
+  const encoder = new TextEncoder()
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+      controller.close()
+    },
+  })
+  return new Response(body, { status, headers: { 'Content-Type': 'text/event-stream' } })
+}
+
 function mountView() {
   i18n.global.locale.value = 'en-US'
   const pinia = createPinia()
@@ -227,6 +238,25 @@ describe('KnowledgeBaseDetailView document status polling', () => {
     expect(chat.knowledgeBaseId).toBe('another-knowledge-base')
     expect(chat.conversationId).toBeNull()
     expect(wrapper.text()).not.toContain('Previous answer')
+
+    wrapper.unmount()
+  })
+
+  it('shows only the error when streaming an answer fails', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(streamingResponse(['event: delta\ndata: {invalid}\n\n']))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+
+    await flushPromises()
+    const textarea = wrapper.get('textarea')
+    await textarea.setValue('What is it?')
+    await wrapper.get('form.chat-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('The answer could not be generated')
+    expect(wrapper.find('.answer-panel').exists()).toBe(false)
 
     wrapper.unmount()
   })

@@ -99,6 +99,9 @@ export const useChatStore = defineStore('chat', {
           if (done) break
         }
         return answer
+      } catch (error) {
+        if (this.answer === answer) this.answer = null
+        throw error
       } finally {
         this.asking = false
       }
