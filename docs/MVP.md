@@ -61,11 +61,12 @@ MVP 只有一个角色：管理员。
 处理状态：
 
 ```text
-pending -> parsing -> embedding -> ready
-                         \-> failed
+uploaded -> processing -> processed
+               |
+               +-----------> failed
 ```
 
-失败任务允许管理员手动重试。错误信息只保存必要的诊断摘要，不保存文档正文。
+`uploaded` 是文档模型的默认状态；通过 API 上传时，新文档会直接以 `processing` 状态创建并排队交给 Worker。存储失败或排队失败会转为 `failed`。Worker 处理期间会完成文本提取、切片和 Embedding，处理失败（包括重试耗尽）转为 `failed`，全部完成后转为 `processed`。失败任务允许管理员手动重试。错误信息只保存必要的诊断摘要，不保存文档正文。
 
 ### 3.4 检索与问答
 
