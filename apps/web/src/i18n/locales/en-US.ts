@@ -96,6 +96,7 @@ export default {
   chat: {
     title: 'Ask this knowledge isle',
     description: 'The question runs through concurrent retrieval paths before one grounded answer is generated.',
+    questionLabel: 'Question for the knowledge base',
     placeholder: 'Ask a question about the uploaded documents…',
     submit: 'Ask question',
     thinking: 'Searching in parallel…',
