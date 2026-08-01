@@ -32,6 +32,69 @@ def test_document_upload_and_list(client: TestClient, monkeypatch) -> None:
     assert list_response.json()[0]["id"] == document["id"]
 
 
+def test_document_upload_marks_failed_when_storage_write_fails(
+    client: TestClient, monkeypatch
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    storage_error = "storage failure " + "x" * 1200
+    queue_calls: list[tuple[object, ...]] = []
+
+    def fail_storage(*_args: object) -> None:
+        raise RuntimeError(storage_error)
+
+    monkeypatch.setattr(documents_service.storage, "put", fail_storage)
+    monkeypatch.setattr(
+        documents_service,
+        "queue_document_processing",
+        lambda *args: queue_calls.append(args),
+    )
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("failed.txt", b"content", "text/plain")},
+    )
+
+    assert response.status_code == 201
+    document = response.json()
+    assert document["status"] == "failed"
+    assert document["errorMessage"] == storage_error[:1000]
+    assert queue_calls == []
+
+    list_response = client.get(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents"
+    )
+    assert list_response.json()[0]["errorMessage"] == storage_error[:1000]
+
+
+def test_document_upload_marks_failed_when_processing_queue_fails(
+    client: TestClient, monkeypatch
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    monkeypatch.setattr(documents_service.storage, "put", lambda *_args: None)
+
+    def fail_queue(*_args: object) -> None:
+        raise RuntimeError("queue unavailable")
+
+    monkeypatch.setattr(documents_service, "queue_document_processing", fail_queue)
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("queued.txt", b"content", "text/plain")},
+    )
+
+    assert response.status_code == 201
+    document = response.json()
+    assert document["status"] == "failed"
+    assert document["errorMessage"] == "Unable to queue processing: queue unavailable"
+
+    list_response = client.get(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents"
+    )
+    assert list_response.json()[0]["status"] == "failed"
+
+
 def test_document_upload_rejects_unsupported_type(client: TestClient) -> None:
     setup_admin(client)
     knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
