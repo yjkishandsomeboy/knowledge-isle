@@ -260,4 +260,23 @@ describe('KnowledgeBaseDetailView document status polling', () => {
 
     wrapper.unmount()
   })
+
+  it('provides a localized label associated with the question input', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse([])))
+    const wrapper = mountView()
+
+    await flushPromises()
+
+    const textarea = wrapper.get('textarea')
+    const label = wrapper.get('label[for="knowledge-question"]')
+    expect(textarea.attributes('id')).toBe('knowledge-question')
+    expect(label.attributes('for')).toBe(textarea.attributes('id'))
+    expect(label.text()).toBe('Question for the knowledge base')
+
+    i18n.global.locale.value = 'zh-CN'
+    await wrapper.vm.$nextTick()
+    expect(label.text()).toBe('\u77e5\u8bc6\u5e93\u95ee\u9898')
+
+    wrapper.unmount()
+  })
 })

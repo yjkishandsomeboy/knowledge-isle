@@ -192,7 +192,9 @@ function formatDate(value: string) {
             <p>{{ t('chat.description') }}</p>
           </header>
           <form class="chat-form" @submit.prevent="askQuestion">
+            <label class="visually-hidden" for="knowledge-question">{{ t('chat.questionLabel') }}</label>
             <textarea
+              id="knowledge-question"
               v-model="question"
               :placeholder="t('chat.placeholder')"
               rows="3"
