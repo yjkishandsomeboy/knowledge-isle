@@ -24,13 +24,14 @@ const question = ref('')
 const chatError = ref(false)
 const documentRefreshInterval = 2_000
 let documentRefreshTimer: ReturnType<typeof setTimeout> | null = null
-let mounted = true
+let mounted = false
 
 const knowledgeBaseId = computed(() => String(route.params.knowledgeBaseId))
 const knowledgeBase = computed(() => knowledgeBases.items.find((item) => item.id === knowledgeBaseId.value))
 
 watch(knowledgeBaseId, (currentKnowledgeBaseId) => {
   chat.setKnowledgeBase(currentKnowledgeBaseId)
+  if (mounted) void loadDocuments(currentKnowledgeBaseId)
 }, { immediate: true })
 
 function stopDocumentRefresh() {
@@ -54,11 +55,26 @@ function scheduleDocumentRefresh() {
   }, documentRefreshInterval)
 }
 
+async function loadDocuments(currentKnowledgeBaseId: string) {
+  stopDocumentRefresh()
+  documents.items = []
+  loadError.value = false
+  try {
+    await documents.load(currentKnowledgeBaseId)
+    if (currentKnowledgeBaseId === knowledgeBaseId.value) scheduleDocumentRefresh()
+  } catch {
+    if (currentKnowledgeBaseId === knowledgeBaseId.value) {
+      documents.items = []
+      loadError.value = true
+    }
+  }
+}
+
 onMounted(async () => {
+  mounted = true
   try {
     if (!knowledgeBases.loaded) await knowledgeBases.load()
-    await documents.load(knowledgeBaseId.value)
-    scheduleDocumentRefresh()
+    await loadDocuments(knowledgeBaseId.value)
   } catch {
     loadError.value = true
   }

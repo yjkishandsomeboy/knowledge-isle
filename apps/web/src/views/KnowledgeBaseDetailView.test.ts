@@ -242,6 +242,58 @@ describe('KnowledgeBaseDetailView document status polling', () => {
     wrapper.unmount()
   })
 
+  it('reloads documents and clears polling when navigating to another knowledge base', async () => {
+    const oldDocument = { ...createDocument('processing', 'old-document'), originalFilename: 'old.txt' }
+    const newDocument = {
+      ...createDocument('processed', 'new-document'),
+      knowledgeBaseId: 'another-knowledge-base',
+      originalFilename: 'new.txt',
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse([oldDocument]))
+      .mockResolvedValueOnce(jsonResponse([newDocument]))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('old.txt')
+    expect(vi.getTimerCount()).toBe(1)
+
+    routerMocks.route.params.knowledgeBaseId = 'another-knowledge-base'
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/v1/knowledge-bases/another-knowledge-base/documents',
+      expect.objectContaining({ credentials: 'include' }),
+    )
+    expect(wrapper.find('.document-status').text()).toBe('Ready')
+    expect(wrapper.text()).toContain('new.txt')
+    expect(wrapper.text()).not.toContain('old.txt')
+    expect(vi.getTimerCount()).toBe(0)
+
+    wrapper.unmount()
+  })
+
+  it('does not keep old documents when the new knowledge base fails to load', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse([{ ...createDocument('processed', 'old-document'), originalFilename: 'old.txt' }]))
+      .mockRejectedValueOnce(new Error('unavailable'))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('old.txt')
+
+    routerMocks.route.params.knowledgeBaseId = 'another-knowledge-base'
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Documents could not be loaded')
+    expect(wrapper.find('.document-list').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('old.txt')
+
+    wrapper.unmount()
+  })
+
   it('shows only the error when streaming an answer fails', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse([]))
