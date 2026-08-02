@@ -15,6 +15,12 @@ ALLOWED_CONTENT_TYPES = {
     "text/x-markdown": "md",
     "application/pdf": "pdf",
 }
+ALLOWED_FILE_EXTENSIONS = {
+    ".txt": {"text/plain"},
+    ".md": {"text/markdown", "text/x-markdown"},
+    ".markdown": {"text/markdown", "text/x-markdown"},
+    ".pdf": {"application/pdf"},
+}
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
 MAX_PDF_PAGES = 300
 

@@ -44,6 +44,69 @@ def test_document_upload_rejects_unsupported_type(client: TestClient) -> None:
     assert response.status_code == 415
 
 
+def test_document_upload_rejects_unsupported_extension(
+    client: TestClient, monkeypatch
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    storage_calls: list[tuple[object, ...]] = []
+    queue_calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        documents_service.storage, "put", lambda *args: storage_calls.append(args)
+    )
+    monkeypatch.setattr(
+        documents_service,
+        "queue_document_processing",
+        lambda *args: queue_calls.append(args),
+    )
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": ("notes.csv", b"hello", "text/plain")},
+    )
+
+    assert response.status_code == 415
+    assert response.json()["detail"] == (
+        "File extension is not supported; use .pdf, .md, .markdown, or .txt"
+    )
+    assert storage_calls == []
+    assert queue_calls == []
+
+    list_response = client.get(f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents")
+    assert list_response.json() == []
+
+
+@pytest.mark.parametrize(
+    ("filename", "content_type"),
+    [("notes.md", "text/plain"), ("notes.txt", "text/markdown"), ("notes.pdf", "text/plain")],
+)
+def test_document_upload_rejects_extension_mime_mismatch(
+    client: TestClient, monkeypatch, filename: str, content_type: str
+) -> None:
+    setup_admin(client)
+    knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()
+    storage_calls: list[tuple[object, ...]] = []
+    queue_calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        documents_service.storage, "put", lambda *args: storage_calls.append(args)
+    )
+    monkeypatch.setattr(
+        documents_service,
+        "queue_document_processing",
+        lambda *args: queue_calls.append(args),
+    )
+
+    response = client.post(
+        f"/api/v1/knowledge-bases/{knowledge_base['id']}/documents",
+        files={"file": (filename, b"hello", content_type)},
+    )
+
+    assert response.status_code == 415
+    assert response.json()["detail"] == "File extension does not match the declared MIME type"
+    assert storage_calls == []
+    assert queue_calls == []
+
+
 def test_document_upload_rejects_invalid_utf8_text(client: TestClient, monkeypatch) -> None:
     setup_admin(client)
     knowledge_base = client.post("/api/v1/knowledge-bases", json={"name": "Notes"}).json()

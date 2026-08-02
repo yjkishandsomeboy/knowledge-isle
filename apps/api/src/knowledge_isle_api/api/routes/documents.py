@@ -1,4 +1,5 @@
 from io import BytesIO
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, UploadFile, status
 from pypdf import PdfReader
@@ -7,6 +8,7 @@ from knowledge_isle_api.api.dependencies import CurrentUser, DatabaseSession
 from knowledge_isle_api.schemas.document import DocumentResponse
 from knowledge_isle_api.services.documents import (
     ALLOWED_CONTENT_TYPES,
+    ALLOWED_FILE_EXTENSIONS,
     MAX_FILE_SIZE_BYTES,
     MAX_PDF_PAGES,
     create_document,
@@ -54,6 +56,18 @@ async def upload_document_route(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Only PDF, Markdown, and TXT files are supported",
         )
+    filename = file.filename or ""
+    extension = Path(filename).suffix.lower()
+    if extension not in ALLOWED_FILE_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="File extension is not supported; use .pdf, .md, .markdown, or .txt",
+        )
+    if content_type not in ALLOWED_FILE_EXTENSIONS[extension]:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="File extension does not match the declared MIME type",
+        )
     content = await file.read()
     if not content:
         raise HTTPException(
@@ -88,7 +102,7 @@ async def upload_document_route(
     document = await create_document(
         session,
         knowledge_base_id=knowledge_base_id,
-        filename=file.filename or "untitled",
+        filename=filename or "untitled",
         content_type=content_type,
         content=content,
     )
