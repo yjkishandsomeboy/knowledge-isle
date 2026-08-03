@@ -6,7 +6,7 @@ import { useRouter } from 'vue-router'
 import LocaleSwitch from '@/components/LocaleSwitch.vue'
 import { useAuthStore } from '@/stores/auth'
 import CreateKnowledgeBaseDialog from '@/components/CreateKnowledgeBaseDialog.vue'
-import { useKnowledgeBasesStore } from '@/stores/knowledgeBases'
+import { useKnowledgeBasesStore, type KnowledgeBaseLocale } from '@/stores/knowledgeBases'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -14,6 +14,7 @@ const auth = useAuthStore()
 const knowledgeBases = useKnowledgeBasesStore()
 const dialogOpen = ref(false)
 const dialogRef = ref<InstanceType<typeof CreateKnowledgeBaseDialog> | null>(null)
+const creatingKnowledgeBase = ref(false)
 const loadError = ref(false)
 
 onMounted(async () => {
@@ -27,6 +28,26 @@ onMounted(async () => {
 async function logout() {
   await auth.logout()
   await router.push({ name: 'login' })
+}
+
+async function createKnowledgeBase(payload: {
+  name: string
+  description: string
+  defaultLocale: KnowledgeBaseLocale
+}) {
+  if (creatingKnowledgeBase.value) {
+    return
+  }
+
+  creatingKnowledgeBase.value = true
+  try {
+    await knowledgeBases.create(payload)
+    dialogOpen.value = false
+  } catch (error) {
+    dialogRef.value?.showApiError(error)
+  } finally {
+    creatingKnowledgeBase.value = false
+  }
 }
 </script>
 
@@ -149,15 +170,9 @@ async function logout() {
     <CreateKnowledgeBaseDialog
       ref="dialogRef"
       :open="dialogOpen"
+      :submitting="creatingKnowledgeBase"
       @close="dialogOpen = false"
-      @submit="async (payload) => {
-        try {
-          await knowledgeBases.create(payload)
-          dialogOpen = false
-        } catch (error) {
-          dialogRef?.showApiError(error)
-        }
-      }"
+      @submit="createKnowledgeBase"
     />
   </main>
 </template>
