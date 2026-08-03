@@ -31,7 +31,15 @@ def _cosine_distance(query_vector: list[float]):
 
 
 def _terms(question: str) -> set[str]:
-    return {term.lower() for term in re.findall(r"[\w\u4e00-\u9fff]+", question) if len(term) > 1}
+    terms: set[str] = set()
+    for term in re.findall(r"[^\W\u4e00-\u9fff]+|[\u4e00-\u9fff]+", question.lower()):
+        if len(term) < 2:
+            continue
+        if re.fullmatch(r"[\u4e00-\u9fff]+", term):
+            terms.update(term[index : index + 2] for index in range(len(term) - 1))
+        else:
+            terms.add(term)
+    return terms
 
 
 def rerank_evidence(
