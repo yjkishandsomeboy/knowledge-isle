@@ -5,7 +5,10 @@ import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api/http'
 import type { KnowledgeBaseLocale } from '@/stores/knowledgeBases'
 
-defineProps<{ open: boolean }>()
+const props = defineProps<{
+  open: boolean
+  submitting: boolean
+}>()
 
 const emit = defineEmits<{
   close: []
@@ -27,6 +30,9 @@ function close() {
 }
 
 function submit() {
+  if (props.submitting) {
+    return
+  }
   if (!name.value.trim()) {
     errorKey.value = 'knowledgeBases.nameRequired'
     return
@@ -122,8 +128,9 @@ defineExpose({ showApiError })
           <button
             class="primary-action"
             type="submit"
+            :disabled="submitting"
           >
-            <span>{{ t('knowledgeBases.create') }}</span>
+            <span>{{ submitting ? t('common.working') : t('knowledgeBases.create') }}</span>
             <span aria-hidden="true">↗</span>
           </button>
         </div>
