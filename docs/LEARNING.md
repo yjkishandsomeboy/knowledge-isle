@@ -67,6 +67,7 @@ RAG（检索增强生成）把“找资料”和“写答案”分开：
 
 ```powershell
 uv run --package knowledge-isle-api pytest apps/api/tests
+uv run --package knowledge-isle-worker pytest apps/worker/tests
 uv run --package knowledge-isle-api ruff check apps/api/src apps/api/tests
 uv run --package knowledge-isle-worker ruff check apps/worker/src
 uv run --package knowledge-isle-api mypy apps/api/src
